@@ -1,0 +1,55 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: xcode-27
+          - os: ubuntu-latest
+            container: swift:6.4
+    runs-on: ${{ matrix.os }}
+    container:
+      image: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install tools on container
+        if: ${{ matrix.container != null }}
+        run: |
+          apt update
+          apt install -y jq curl build-essential
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: rust/ferroni-ffi
+
+      - name: Build Artifact Bundle
+        run: |
+          set -euo pipefail
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "host target: $target"
+          TARGETS="$target" ./scripts/build-artifactbundle.sh
+
+      - name: Use local Artifact Bundle
+        run: ./scripts/set-binary-target-url.sh --path Artifacts/CFerroni.artifactbundle
+
+      - name: Test
+        run: make test

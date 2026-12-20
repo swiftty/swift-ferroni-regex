@@ -1,0 +1,41 @@
+name: performance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: benchmark
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: rust/ferroni-ffi
+
+      - name: Build Artifact Bundle
+        run: |
+          set -euo pipefail
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "host target: $target"
+          TARGETS="$target" ./scripts/build-artifactbundle.sh
+
+      - name: Use local Artifact Bundle
+        run: ./scripts/set-binary-target-url.sh --path Artifacts/CFerroni.artifactbundle
+
+      - name: Run Benchmarks
+        run: make benchmark

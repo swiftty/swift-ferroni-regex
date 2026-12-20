@@ -1,0 +1,173 @@
+import Testing
+
+@testable import FerroniRegex
+
+/// Offsets of a range in UTF-8 bytes.
+private func utf8Offsets(
+    _ range: Range<String.Index>?,
+    in text: String,
+) -> Range<Int>? {
+    guard let range else { return nil }
+    let view = text.utf8
+    let lower = view.distance(from: view.startIndex, to: range.lowerBound)
+    let upper = view.distance(from: view.startIndex, to: range.upperBound)
+    return lower..<upper
+}
+
+/// Offsets of a range in UTF-16 code units.
+private func utf16Offsets(
+    _ range: Range<String.Index>?,
+    in text: String,
+) -> Range<Int>? {
+    guard let range else { return nil }
+    let view = text.utf16
+    let lower = view.distance(from: view.startIndex, to: range.lowerBound)
+    let upper = view.distance(from: view.startIndex, to: range.upperBound)
+    return lower..<upper
+}
+
+@Suite("Ferroni scanner")
+struct ScannerTests {
+    @Test func findsEarliestMatch() throws {
+        let text = #"fn f() "x""#
+        let scanner = try Scanner([#"\bfn\b"#, #""[^"]*""#, "//.*$"])
+        let result = try #require(try scanner.findNextMatch(in: text))
+        #expect(result.index == 0)
+        #expect(utf8Offsets(result.match.output[0].range, in: text) == 0..<2)
+    }
+
+    @Test func patternOrderBreaksTies() throws {
+        let text = "xab"
+        let scanner = try Scanner(["ab", "a"])
+        let result = try #require(try scanner.findNextMatch(in: text))
+        #expect(result.index == 0)
+        #expect(utf8Offsets(result.match.output[0].range, in: text) == 1..<3)
+    }
+
+    @Test func capturesGroups() throws {
+        let text = "x42"
+        let scanner = try Scanner([#"(\d)(\d)"#])
+        let result = try #require(try scanner.findNextMatch(in: text))
+        #expect(result.match.output.count == 3)
+        #expect(utf8Offsets(result.match.output[0].range, in: text) == 1..<3)
+        #expect(utf8Offsets(result.match.output[1].range, in: text) == 1..<2)
+        #expect(utf8Offsets(result.match.output[2].range, in: text) == 2..<3)
+    }
+
+    @Test func reportsNoMatch() throws {
+        let scanner = try Scanner([#"\d+"#])
+        #expect(try scanner.findNextMatch(in: "no digits") == nil)
+    }
+
+    @Test func findOptions() throws {
+        let scanner = try Scanner([#"\Aab\z"#])
+        #expect(try scanner.findNextMatch(in: "ab") != nil)
+        #expect(
+            try scanner.findNextMatch(
+                in: "ab",
+                options: Scanner.Options(findOption: .notBeginString),
+            ) == nil
+        )
+        #expect(
+            try scanner.findNextMatch(
+                in: "ab",
+                options: Scanner.Options(findOption: [.notBeginString, .notEndString]),
+            ) == nil
+        )
+    }
+
+    @Test func startPosition() throws {
+        let text = "one two"
+        let scanner = try Scanner([#"\w+"#])
+        let result = try #require(try scanner.findNextMatch(in: text, startingAt: 4))
+        #expect(utf8Offsets(result.match.output[0].range, in: text) == 4..<7)
+    }
+
+    @Test func stringIDKeepsResults() throws {
+        let scanner = try Scanner([#"\w+"#])
+        let withoutID = try scanner.findNextMatch(in: "one two", startingAt: 4)
+        let withID = try scanner.findNextMatch(in: "one two", id: 7, startingAt: 4)
+        #expect(withID?.index == withoutID?.index)
+        #expect(withID?.match == withoutID?.match)
+    }
+
+    @Test func utf16Matches() throws {
+        let scanner = try Scanner(["Y", "X"])
+        let text = "a💻bYX"
+        let result = try #require(
+            try scanner.findNextMatch(in: text, options: .init(usesUTF16: true))
+        )
+        #expect(result.index == 0)
+        #expect(utf16Offsets(result.match.output[0].range, in: text) == 4..<5)
+
+        let later = try #require(
+            try scanner.findNextMatch(in: text, startingAt: 5, options: .init(usesUTF16: true))
+        )
+        #expect(later.index == 1)
+        #expect(utf16Offsets(later.match.output[0].range, in: text) == 5..<6)
+    }
+
+    @Test func utf16CapturesNonBMP() throws {
+        let text = "a💻b"
+        let scanner = try Scanner(["(💻)(b)"])
+        let result = try #require(
+            try scanner.findNextMatch(in: text, options: .init(usesUTF16: true))
+        )
+        #expect(utf16Offsets(result.match.output[0].range, in: text) == 1..<4)
+        #expect(utf16Offsets(result.match.output[1].range, in: text) == 1..<3)
+        #expect(utf16Offsets(result.match.output[2].range, in: text) == 3..<4)
+    }
+
+    @Test func utf16StringIDKeepsResults() throws {
+        let scanner = try Scanner([#"\w+"#])
+        let withoutID = try scanner.findNextMatch(
+            in: "one two",
+            startingAt: 4,
+            options: .init(usesUTF16: true),
+        )
+        let withID = try scanner.findNextMatch(
+            in: "one two",
+            id: 9,
+            startingAt: 4,
+            options: .init(usesUTF16: true),
+        )
+        #expect(withID?.index == withoutID?.index)
+        #expect(withID?.match == withoutID?.match)
+    }
+
+    @Test func patternCacheSharesPatterns() throws {
+        let cache = Scanner.PatternCache()
+        #expect(cache.count == 0)
+
+        let top = try Scanner([#"\d+"#, #"\w+"#], cache: cache)
+        #expect(cache.count == 2)
+        let call = try Scanner([#"\w+"#, #"\s+"#], cache: cache)
+        #expect(cache.count == 3)
+
+        // At position 0, \w+ (index 1) matches before \d+ can.
+        #expect(try top.findNextMatch(in: "a1")?.index == 1)
+        #expect(try call.findNextMatch(in: "a1")?.index == 0)
+
+        cache.clear()
+        #expect(cache.count == 0)
+        // Scanners keep their compiled patterns after the cache is cleared.
+        #expect(try top.findNextMatch(in: "a1") != nil)
+    }
+
+    @Test func capturesUnnamedGroups() throws {
+        let pattern = #"(?<word>\w+) (\d+)"#
+        let capturing = try Scanner([pattern])
+        let namedOnly = try Scanner(
+            [pattern],
+            options: CompileOptions(capturesUnnamedGroups: false),
+        )
+        #expect(try capturing.findNextMatch(in: "a 1")?.match.output.count == 3)
+        #expect(try namedOnly.findNextMatch(in: "a 1")?.match.output.count == 2)
+    }
+
+    @Test func invalidPatternThrows() {
+        #expect(throws: RegexError.self) {
+            _ = try Scanner(["("])
+        }
+    }
+}

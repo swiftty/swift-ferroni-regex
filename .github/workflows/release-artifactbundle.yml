@@ -1,0 +1,158 @@
+# Builds CFerroni.artifactbundle, publishes it as a GitHub Release asset and
+# points Package.swift's binary target at that release.
+#
+# An artifact bundle is used instead of an XCFramework because XCFrameworks are
+# Apple-only (xcodebuild exists only on macOS), while the bundle also carries
+# Linux static libraries (SE-0482). That is what lets this run on ubuntu-latest.
+#
+# Run it from Actions -> "Release CFerroni Artifact Bundle" -> Run workflow.
+# The version comes from the latest v* tag: the `bump` input (`update` or
+# `breaking`) bumps patch or major, and minor encodes the ferroni version from
+# Cargo.lock (passed as `minor_ref`).
+#
+# The tag is created on the commit that contains the updated Package.swift, so
+# tag-based resolution (.package(url:, from:)) sees a manifest whose
+# url/checksum match the release.
+#
+# Pushing to the default branch uses GITHUB_TOKEN, so branch protection must
+# allow it (or run the workflow with a PAT that can push).
+
+name: Release CFerroni Artifact Bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump"
+        required: true
+        type: choice
+        options:
+          - update
+          - breaking
+
+concurrency:
+  group: release-artifact-bundle
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  BINARY_ASSET: CFerroni-universal.artifactbundle.zip
+
+jobs:
+  release:
+    runs-on: ubuntu-slim-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Apple and Linux targets
+        run: |
+          rustup target add \
+            aarch64-apple-darwin \
+            aarch64-apple-ios aarch64-apple-ios-sim \
+            x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: rust/ferroni-ffi
+
+      - name: latest release
+        id: latest
+        run: echo "version=$(git describe --tags --abbrev=0 2>/dev/null || echo 0.0.0)" >> "$GITHUB_OUTPUT"
+
+      - name: ferroni version
+        id: ferroni
+        run: |
+          set -euo pipefail
+          version="$(
+            cargo metadata --format-version 1 --locked \
+              --manifest-path rust/ferroni-ffi/Cargo.toml \
+              | jq -r '.packages[] | select(.name == "ferroni") | .version'
+          )"
+          if [ -z "$version" ]; then
+            echo "error: ferroni not found in cargo metadata" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: compute next version
+        id: nextversion
+        uses: swiftty/nextversion-refver@v0.0.1
+        with:
+          bump: ${{ inputs.bump }}
+          minor_ref: ${{ steps.ferroni.outputs.version }}
+          from: ${{ steps.latest.outputs.version }}
+
+      - name: Build Artifact Bundle
+        env:
+          VERSION: ${{ steps.nextversion.outputs.version }}
+        run: ./scripts/build-artifactbundle.sh
+
+      - name: Package Artifact Bundle
+        id: package
+        run: |
+          set -euo pipefail
+          rm -f "$BINARY_ASSET"
+          (cd Artifacts && zip -qr ../"$BINARY_ASSET" CFerroni.artifactbundle)
+          # SwiftPM's checksum is the SHA-256 of the archive, the same value
+          # `swift package compute-checksum` prints.
+          CHECKSUM="$(sha256sum "$BINARY_ASSET" | awk '{print $1}')"
+          echo "checksum=$CHECKSUM" >> "$GITHUB_OUTPUT"
+          unzip -l "$BINARY_ASSET" | grep 'CFerroni.artifactbundle/info.json' > /dev/null
+
+      - name: Commit Package.swift
+        id: commit
+        env:
+          TAG: ${{ steps.nextversion.outputs.tag }}
+          CHECKSUM: ${{ steps.package.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
+          git pull --rebase origin "$DEFAULT_BRANCH"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${BINARY_ASSET}"
+          ./scripts/set-binary-target-url.sh "$URL" "$CHECKSUM"
+          if git diff --quiet -- Package.swift; then
+            echo "Package.swift already points at this release"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Package.swift
+            git commit -m "Use CFerroni.artifactbundle from $TAG"
+            git push origin "HEAD:$DEFAULT_BRANCH"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3.0.6
+        with:
+          tag_name: ${{ steps.nextversion.outputs.tag }}
+          name: ${{ steps.nextversion.outputs.tag }}
+          target_commitish: ${{ steps.commit.outputs.sha }}
+          fail_on_unmatched_files: true
+          files: |
+            CFerroni-universal.artifactbundle.zip
+          body: |
+            ## CFerroni.artifactbundle
+
+            - Built from `${{ steps.commit.outputs.sha }}`
+            - Platforms: macOS (arm64), iOS (arm64), iOS simulator (arm64), Linux (x86_64, arm64)
+            - SHA-256: `${{ steps.package.outputs.checksum }}`
+
+            `Package.swift`:
+
+            ```swift
+            .binaryTarget(
+                name: "CFerroni",
+                url: "https://github.com/${{ github.repository }}/releases/download/${{ steps.nextversion.outputs.tag }}/CFerroni-universal.artifactbundle.zip",
+                checksum: "${{ steps.package.outputs.checksum }}"
+            )
+            ```
+
+            See THIRD_PARTY_NOTICES.md for license notices.

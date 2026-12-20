@@ -1,0 +1,21 @@
+[package]
+name = "ferroni-ffi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "C ABI bridge for the ferroni regex engine, used by swift-ferroni"
+
+[lib]
+name = "ferroni_ffi"
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+# Enable ferroni's multi-pattern DFA pre-filter. ScannerConfig.prefilter
+# selects it at runtime and ScannerConfig.prefilter_warmup controls when it
+# is built.
+ferroni = { version = "2.9", default-features = false, features = ["dfa-prefilter"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
