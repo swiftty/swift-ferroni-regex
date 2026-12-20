@@ -42,7 +42,7 @@ env:
 
 jobs:
   release:
-    runs-on: ubuntu-slim-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
         with:
