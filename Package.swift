@@ -24,7 +24,8 @@ let package = Package(
         // Built from rust/ferroni-ffi by scripts/build-artifactbundle.sh.
         .binaryTarget(
             name: "CFerroni",
-            path: "Artifacts/CFerroni.artifactbundle",
+            url: "https://github.com/swiftty/swift-ferroni-regex/releases/download/0.20902.0/CFerroni-universal.artifactbundle.zip",
+            checksum: "575a02e4b05f82be152fcd6f119997054e5999032a7e870441612d64364e4414"
         ),
         // Targets are the basic building blocks of a package, defining a module or a test suite.
         // Targets can depend on other targets in this package and products from dependencies.
