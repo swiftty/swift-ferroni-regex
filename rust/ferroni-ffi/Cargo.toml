@@ -8,7 +8,7 @@ description = "C ABI bridge for the ferroni regex engine, used by swift-ferroni"
 
 [lib]
 name = "ferroni_ffi"
-crate-type = ["staticlib", "cdylib"]
+crate-type = ["staticlib"]
 
 [dependencies]
 # Enable ferroni's multi-pattern DFA pre-filter. ScannerConfig.prefilter
