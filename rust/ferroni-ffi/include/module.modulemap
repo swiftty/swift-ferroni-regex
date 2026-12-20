@@ -1,0 +1,4 @@
+module CFerroni {
+    header "ferroni_ffi.h"
+    export *
+}
