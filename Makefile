@@ -1,6 +1,7 @@
 .PHONY: bundle bundle-host build test benchmark clean
 
 HOST_TARGET := $(shell (rustc -vV 2>/dev/null || mise exec rust -- rustc -vV 2>/dev/null) | sed -n 's/^host: //p')
+BENCHMARK_FLAGS ?=
 
 bundle:
 	./scripts/build-artifactbundle.sh
@@ -18,7 +19,7 @@ test:
 	swift test
 
 benchmark:
-	swift package --package-path Benchmarks benchmark
+	swift package --package-path Benchmarks benchmark $(BENCHMARK_FLAGS)
 
 clean:
 	rm -rf .build Benchmarks/.build Artifacts rust/ferroni-ffi/target
