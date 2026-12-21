@@ -9,14 +9,17 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   benchmark:
     name: benchmark
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -25,18 +28,117 @@ jobs:
         with:
           workspaces: rust/ferroni-ffi
 
-      - name: Build Artifact Bundle
+      - name: Benchmark pull request
         run: |
           set -euo pipefail
           target="$(rustc -vV | sed -n 's/^host: //p')"
           echo "host target: $target"
           TARGETS="$target" ./scripts/build-artifactbundle.sh
+          ./scripts/set-binary-target-url.sh --path Artifacts/CFerroni.artifactbundle
+          swift package --package-path Benchmarks \
+            --allow-writing-to-directory Benchmarks/.benchmarkBaselines/ \
+            benchmark baseline update pull_request \
+            --target FerroniRegexBenchmarks --no-progress --quiet
 
-      - name: Use local Artifact Bundle
-        run: ./scripts/set-binary-target-url.sh --path Artifacts/CFerroni.artifactbundle
-
-      - name: Run Benchmarks
+      - name: Benchmark base branch
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          make benchmark BENCHMARK_FLAGS="--format markdown --no-progress" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+          # Drop the artifact URL rewrite and any Package.resolved update
+          # before switching commits.
+          git restore .
+          git checkout "$BASE_SHA"
+
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "host target: $target"
+          TARGETS="$target" ./scripts/build-artifactbundle.sh
+          ./scripts/set-binary-target-url.sh --path Artifacts/CFerroni.artifactbundle
+          swift package --package-path Benchmarks \
+            --allow-writing-to-directory Benchmarks/.benchmarkBaselines/ \
+            benchmark baseline update base \
+            --target FerroniRegexBenchmarks --no-progress --quiet
+
+      - name: Checkout pull request
+        env:
+          PR_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git restore .
+          git checkout "$PR_SHA"
+
+      - name: Compare benchmarks
+        run: |
+          set -euo pipefail
+          swift package --package-path Benchmarks benchmark baseline compare \
+            base pull_request \
+            --target FerroniRegexBenchmarks \
+            --format markdown \
+            --no-progress \
+            --quiet > benchmark-compare.md
+          cat benchmark-compare.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Export percentile data
+        run: |
+          set -euo pipefail
+          data_dir="$RUNNER_TEMP/benchmark-percentiles"
+          mkdir -p "$data_dir"
+
+          # The benchmark command plugin runs sandboxed on macOS, so writing
+          # outside the package directory needs an explicit allow.
+          swift package --package-path Benchmarks \
+            --allow-writing-to-directory "$data_dir" \
+            benchmark baseline read \
+            base pull_request \
+            --target FerroniRegexBenchmarks \
+            --format histogramPercentiles \
+            --path "$data_dir" \
+            --quiet
+
+      - name: Plot benchmark results
+        id: plots
+        run: |
+          set -euo pipefail
+          plots_dir="$RUNNER_TEMP/benchmark-plots"
+          files="$(python3 Benchmarks/plot-benchmarks.py \
+            "$RUNNER_TEMP/benchmark-percentiles" \
+            "$plots_dir")"
+
+          cat "$plots_dir/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+          attach="$(printf '%s\n' "$files" | grep '\.svg$' || true)"
+          {
+            echo "attach<<EOF"
+            echo "$attach"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare comment
+        env:
+          ATTACH: ${{ steps.plots.outputs.attach }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## FerroniRegex performance"
+            echo
+            # One 1-column table per plot, titled by file name. gh rewrites
+            # the image references to the uploaded attachment URLs.
+            while IFS= read -r path; do
+              [ -n "$path" ] || continue
+              echo "| ${path##*/} |"
+              echo "| --- |"
+              echo "| ![]($path) |"
+              echo
+            done <<< "$ATTACH"
+            cat "$RUNNER_TEMP/benchmark-plots/summary.md"
+            echo
+            cat benchmark-compare.md
+          } > "$RUNNER_TEMP/benchmark-comment.md"
+
+      - name: Comment on pull request
+        uses: swiftty/gha-comment-pull-request@v0.0.1
+        with:
+          comment-key: performance-report
+          message-file: ${{ runner.temp }}/benchmark-comment.md
+          attach: ${{ steps.plots.outputs.attach }}
+          github-token: ${{ secrets.PR_ATTACHMENT_TOKEN || github.token }}
