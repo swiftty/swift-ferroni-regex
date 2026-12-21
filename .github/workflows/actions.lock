@@ -3,6 +3,11 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
+    '.github/workflows/benchmark.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'dtolnay/rust-toolchain@stable'
+        - 'swatinem/rust-cache@v2.9.3'
+        - 'swiftty/gha-comment-pull-request@v0.0.1'
     '.github/workflows/release-artifactbundle.yml':
         - 'actions/checkout@v7.0.1'
         - 'dtolnay/rust-toolchain@stable'
@@ -34,6 +39,11 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
+    'swiftty/gha-comment-pull-request@v0.0.1':
+        ref: 'v0.0.1'
+        commit: 'sha1-cde9ba5f850523e0c3ed79f4aa43a39f96ee8c70'
+        owner_id: 62803132
+        repo_id: 1505631775
     'swiftty/nextversion-refver@v0.0.1':
         ref: 'v0.0.1'
         commit: 'sha1-48cd070148273d2c5b4e2d8fa324fcd2a81f837f'
