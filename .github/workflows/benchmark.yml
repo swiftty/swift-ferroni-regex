@@ -36,4 +36,7 @@ jobs:
         run: ./scripts/set-binary-target-url.sh --path Artifacts/CFerroni.artifactbundle
 
       - name: Run Benchmarks
-        run: make benchmark
+        run: |
+          set -euo pipefail
+          make benchmark BENCHMARK_FLAGS="--format markdown --no-progress" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

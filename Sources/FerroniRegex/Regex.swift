@@ -12,7 +12,8 @@ import CFerroni
 ///
 /// `Regex` is immutable after compilation and safe to share across
 /// threads.
-public struct Regex: ~Copyable, Sendable {
+public final class Regex: Sendable {
+    let pattern: String
     let storage: RegexStorage
 
     /// Compiles `pattern`.
@@ -20,6 +21,7 @@ public struct Regex: ~Copyable, Sendable {
     /// - Throws: ``RegexError`` when the pattern is invalid or rejected by
     ///   ``CompileOptions/rejectBacktrackingRisks``.
     public init(_ pattern: String, options: CompileOptions = CompileOptions()) throws {
+        self.pattern = pattern
         self.storage = try RegexStorage(pattern: pattern, options: options)
     }
 
@@ -27,7 +29,7 @@ public struct Regex: ~Copyable, Sendable {
     ///
     /// Escape-free compilation cannot fail, so this initializer, like the
     /// standard library's, does not throw.
-    public init(verbatim string: String) {
+    public convenience init(verbatim string: String) {
         // Every metacharacter is escaped, so the pattern always compiles.
         try! self.init(Self.escaped(string))
     }
@@ -139,6 +141,6 @@ public struct Regex: ~Copyable, Sendable {
     }
 }
 
-//extension Regex: CustomStringConvertible {
-//    public var description: String { "/\(pattern)/" }
-//}
+extension Regex: CustomStringConvertible {
+    public var description: String { "/\(pattern)/" }
+}

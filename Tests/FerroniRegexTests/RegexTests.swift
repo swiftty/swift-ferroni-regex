@@ -13,7 +13,7 @@ private func offsets(
     return lower..<upper
 }
 
-@Suite("Ferroni regex")
+@Suite
 struct RegexTests {
     @Test func findsFirstMatch() throws {
         let text = "Date: 2026-02-12"
