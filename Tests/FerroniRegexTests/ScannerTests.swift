@@ -26,7 +26,7 @@ private func utf16Offsets(
     return lower..<upper
 }
 
-@Suite("Ferroni scanner")
+@Suite
 struct ScannerTests {
     @Test func findsEarliestMatch() throws {
         let text = #"fn f() "x""#
@@ -152,6 +152,77 @@ struct ScannerTests {
         #expect(cache.count == 0)
         // Scanners keep their compiled patterns after the cache is cleared.
         #expect(try top.findNextMatch(in: "a1") != nil)
+    }
+
+    @Test func patternCacheIsEmptyInitially() {
+        let cache = Scanner.PatternCache()
+        #expect(cache.count == 0)
+        #expect(cache.isEmpty)
+    }
+
+    @Test func patternCacheReusesPatterns() throws {
+        let cache = Scanner.PatternCache()
+        let first = try Scanner([#"\d+"#, #"\w+"#], cache: cache)
+        #expect(cache.count == 2)
+
+        // The same patterns under the same options are reused, not recompiled.
+        let second = try Scanner([#"\d+"#, #"\w+"#], cache: cache)
+        #expect(cache.count == 2)
+        #expect(try first.findNextMatch(in: "a1")?.index == 1)
+        #expect(try second.findNextMatch(in: "a1")?.index == 1)
+    }
+
+    @Test func patternCacheSeparatesCompileOptions() throws {
+        let cache = Scanner.PatternCache()
+        let defaultOptions = CompileOptions(capturesUnnamedGroups: true)
+        let caseInsensitive = CompileOptions(
+            caseInsensitive: true,
+            capturesUnnamedGroups: true,
+        )
+
+        _ = try Scanner(["abc"], options: defaultOptions, cache: cache)
+        #expect(cache.count == 1)
+        // The same text under other options is a separate compiled pattern.
+        _ = try Scanner(["abc"], options: caseInsensitive, cache: cache)
+        #expect(cache.count == 2)
+        // Back to the first options: reused again.
+        _ = try Scanner(["abc"], options: defaultOptions, cache: cache)
+        #expect(cache.count == 2)
+    }
+
+    @Test func patternCacheUnchangedWhenBuildFails() throws {
+        let cache = Scanner.PatternCache()
+        _ = try Scanner([#"\d+"#], cache: cache)
+        #expect(cache.count == 1)
+
+        // \w+ would be added before "(" fails to compile; the failed build
+        // leaves the cache as it was.
+        do {
+            _ = try Scanner([#"\w+"#, "("], cache: cache)
+            Issue.record("expected an invalid pattern to throw")
+        } catch {
+            #expect(error is RegexError)
+        }
+        #expect(cache.count == 1)
+    }
+
+    @Test func patternCacheClear() throws {
+        let cache = Scanner.PatternCache()
+        cache.clear()
+        #expect(cache.isEmpty)
+
+        let scanner = try Scanner([#"\w+"#], cache: cache)
+        #expect(!cache.isEmpty)
+        cache.clear()
+        #expect(cache.isEmpty)
+        #expect(cache.count == 0)
+
+        // Clearing an empty cache is harmless.
+        cache.clear()
+        #expect(cache.isEmpty)
+
+        // The scanner keeps its compiled pattern after the cache is cleared.
+        #expect(try scanner.findNextMatch(in: "word")?.index == 0)
     }
 
     @Test func capturesUnnamedGroups() throws {

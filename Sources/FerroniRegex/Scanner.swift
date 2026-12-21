@@ -6,9 +6,8 @@ import CFerroni
 /// matches next, at or after a position. The earliest match wins; when two
 /// patterns match at the same position, the one listed first wins.
 ///
-/// `Scanner` is stateful (searches reuse internal caches), so it is a
-/// noncopyable value type and is not `Sendable`: synchronize access if a
-/// scanner is shared across tasks.
+/// `Scanner` is stateful (searches reuse internal caches), so it is not `Sendable`
+/// : synchronize access if a scanner is shared across tasks.
 ///
 /// Unlike ``Regex``, a scanner search takes no per-search limits. A search
 /// stopped by a process-wide limit is reported as `nil`, as ferroni's
@@ -17,8 +16,9 @@ import CFerroni
 /// Patterns compile with ``CompileOptions``, like ``Regex``.
 /// ``CompileOptions/rejectBacktrackingRisks`` has no scanner equivalent and
 /// is ignored.
-public struct Scanner: ~Copyable {
-    let handle: OpaquePointer
+public final class Scanner {
+    private let handle: OpaquePointer
+    private let cache: PatternCache?
 
     /// Options for one ``Scanner`` search.
     public struct Options: Sendable, Hashable {
@@ -79,6 +79,7 @@ public struct Scanner: ~Copyable {
             prefilterWarmup: prefilterWarmup,
             cacheHandle: nil,
         )
+        self.cache = nil
     }
 
     /// Compiles `patterns`, sharing compiled patterns through `cache`.
@@ -92,7 +93,7 @@ public struct Scanner: ~Copyable {
         options: CompileOptions = CompileOptions(capturesUnnamedGroups: true),
         prefilter: Bool = true,
         prefilterWarmup: UInt32 = 32,
-        cache: borrowing PatternCache,
+        cache: PatternCache,
     ) throws {
         self.handle = try Self.makeHandle(
             patterns: patterns,
@@ -101,6 +102,7 @@ public struct Scanner: ~Copyable {
             prefilterWarmup: prefilterWarmup,
             cacheHandle: cache.handle,
         )
+        self.cache = cache
     }
 
     deinit {
@@ -302,7 +304,7 @@ public struct Scanner: ~Copyable {
     /// recur across them. Passing one cache to every scanner compiles each
     /// distinct pattern once. The cache keeps its own references, so clearing
     /// it never affects scanners that were already built.
-    public struct PatternCache: ~Copyable {
+    public final class PatternCache {
         let handle: OpaquePointer
 
         public init() {

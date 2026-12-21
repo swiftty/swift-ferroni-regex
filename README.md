@@ -42,7 +42,7 @@ let regex = try Regex(#"(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})"#)
 let text = "Released 2026-12-20."
 
 if let match = try regex.firstMatch(in: text) {
-    print(match.range)                     // Range<String.Index>
+    print(match.range)                      // Range<String.Index>
     print(match.output[0].substring ?? "")  // 2026-12-20
     print(match["year"]?.substring ?? "")   // 2026
 }
