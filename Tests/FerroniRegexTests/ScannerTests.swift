@@ -135,6 +135,47 @@ struct ScannerTests {
         #expect(withID?.match == withoutID?.match)
     }
 
+    @Test func findsNextMatchInSubstring() throws {
+        let text = "x42 y7"
+        let substring = text[text.index(text.startIndex, offsetBy: 4)...]
+        let scanner = try Scanner([#"\d+"#])
+        let result = try #require(try scanner.findNextMatch(in: substring))
+        #expect(result.index == 0)
+        #expect(utf8Offsets(result.match.output[0].range, in: text) == 5..<6)
+        #expect(text[result.match.range] == "7")
+    }
+
+    @Test func substringStringIDKeepsResults() throws {
+        let text = "one two"
+        let substring = text[text.index(text.startIndex, offsetBy: 4)...]
+        let scanner = try Scanner([#"\w+"#])
+        let withoutID = try scanner.findNextMatch(in: substring)
+        let withID = try scanner.findNextMatch(in: substring, id: 11)
+        #expect(withID?.index == withoutID?.index)
+        #expect(withID?.match == withoutID?.match)
+    }
+
+    @Test func utf16MatchesInSubstring() throws {
+        let text = "a💻bYX"
+        let substring = text[text.index(text.startIndex, offsetBy: 3)...]
+        let scanner = try Scanner(["Y", "X"])
+        let result = try #require(
+            try scanner.findNextMatch(in: substring, options: .init(usesUTF16: true))
+        )
+        #expect(result.index == 0)
+        #expect(utf16Offsets(result.match.output[0].range, in: text) == 4..<5)
+
+        let later = try #require(
+            try scanner.findNextMatch(
+                in: substring,
+                startingAt: 1,
+                options: .init(usesUTF16: true),
+            )
+        )
+        #expect(later.index == 1)
+        #expect(utf16Offsets(later.match.output[0].range, in: text) == 5..<6)
+    }
+
     @Test func patternCacheSharesPatterns() throws {
         let cache = Scanner.PatternCache()
         #expect(cache.count == 0)

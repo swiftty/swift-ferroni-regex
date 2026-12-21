@@ -65,6 +65,18 @@ if let match = try regex.firstMatch(in: text) {
 }
 ```
 
+`firstMatch` and `matches` also take a `Substring`. The slice is searched as
+its own string, but match ranges are offsets into the string it was sliced
+from, so they work with the original string too:
+
+```swift
+let line = "let value = 42"
+let rest = line[line.index(line.startIndex, offsetBy: 12)...]
+if let match = try Regex(#"\d+"#).firstMatch(in: rest) {
+    print(line[match.range])  // 42
+}
+```
+
 ### Compile options
 
 ```swift
@@ -122,7 +134,8 @@ if let result = try scanner.findNextMatch(in: line) {
 ```
 
 `findNextMatch` returns `(index: Int, match: Regex.Match)?`, where `index` is
-the winning pattern.
+the winning pattern. It also takes a `Substring`: `startingAt` is relative to
+the slice, and the returned offsets are relative to the original string.
 
 Options combine find flags with the offset unit:
 

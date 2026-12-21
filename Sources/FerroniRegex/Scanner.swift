@@ -187,28 +187,60 @@ public final class Scanner {
     /// true, in which case it is a UTF-16 code unit offset and the result's
     /// offsets are UTF-16 code units too. A UTF-8 start must be on a character
     /// boundary and no further than the end of the text.
+    @inlinable
+    @inline(always)
     public func findNextMatch(
         in text: String,
         startingAt start: Int = 0,
         options: Options = Options(),
     ) throws -> (index: Int, match: Regex.Match)? {
-        try search(in: text, id: nil, startingAt: start, options: options)
+        try search(in: SearchText(text), id: nil, startingAt: start, options: options)
+    }
+
+    /// Finds the next match in `text`.
+    ///
+    /// `text` is searched as its own string, but the match offsets are offsets
+    /// into the string it was sliced from, so their `String.Index` values work
+    /// with the original string too. `start` is relative to `text`.
+    @inlinable
+    @inline(always)
+    public func findNextMatch(
+        in text: Substring,
+        startingAt start: Int = 0,
+        options: Options = Options(),
+    ) throws -> (index: Int, match: Regex.Match)? {
+        try search(in: SearchText(text), id: nil, startingAt: start, options: options)
     }
 
     /// Like `findNextMatch(in:startingAt:options:)`, passing a stable ID
     /// for the text so repeated searches that advance through it can reuse the
     /// scanner's per-pattern cache.
+    @inlinable
+    @inline(always)
     public func findNextMatch(
         in text: String,
         id: UInt64,
         startingAt start: Int = 0,
         options: Options = Options(),
     ) throws -> (index: Int, match: Regex.Match)? {
-        try search(in: text, id: id, startingAt: start, options: options)
+        try search(in: SearchText(text), id: id, startingAt: start, options: options)
     }
 
-    private func search(
-        in text: String,
+    /// Like `findNextMatch(in:id:startingAt:options:)`, taking a `Substring`.
+    @inlinable
+    @inline(always)
+    public func findNextMatch(
+        in text: Substring,
+        id: UInt64,
+        startingAt start: Int = 0,
+        options: Options = Options(),
+    ) throws -> (index: Int, match: Regex.Match)? {
+        try search(in: SearchText(text), id: id, startingAt: start, options: options)
+    }
+
+    @usableFromInline
+    func search(
+        in search: SearchText,
         id: UInt64?,
         startingAt start: Int,
         options: Options,
@@ -217,7 +249,7 @@ public final class Scanner {
         var captures = Ferroni.emptyCaptures()
         defer { ferroni_ffi_captures_free(&captures) }
         var error = Ferroni.emptyError()
-        let result = Ferroni.withUTF8(text) { pointer, length in
+        let result = Ferroni.withUTF8(search.text) { pointer, length in
             if let id {
                 ferroni_ffi_scanner_find_next_match_with_id(
                     handle,
@@ -249,7 +281,7 @@ public final class Scanner {
             result,
             index: index,
             captures: captures,
-            text: text,
+            search: search,
             isUTF16: options.usesUTF16,
             error: &error,
         )
@@ -259,7 +291,7 @@ public final class Scanner {
         _ result: Int32,
         index: Int,
         captures: FerroniFFICaptures,
-        text: String,
+        search: SearchText,
         isUTF16: Bool,
         error: inout FerroniFFIError,
     ) throws -> (index: Int, match: Regex.Match)? {
@@ -272,9 +304,14 @@ public final class Scanner {
                 )
         }
         guard result == 1 else { return nil }
-        let elements = elements(from: captures, in: text, isUTF16: isUTF16)
+        let elements = elements(
+            from: captures,
+            in: search.base,
+            isUTF16: isUTF16,
+            baseOffset: search.offset(isUTF16: isUTF16),
+        )
         guard let rawRange = elements.first?.rawRange else { return nil }
-        let output = AnyRegexOutput(input: text, elements: elements)
+        let output = AnyRegexOutput(input: search.base, elements: elements)
         return (
             index: Int(index),
             match: Regex.Match(output: output, rawRange: rawRange, isUTF16: isUTF16),
@@ -285,13 +322,14 @@ public final class Scanner {
         from captures: FerroniFFICaptures,
         in text: String,
         isUTF16: Bool,
+        baseOffset: Int,
     ) -> [AnyRegexOutput.Element] {
         guard let data = captures.data else { return [] }
         return (0..<Int(captures.length)).map { offset in
             let capture = data[offset]
             return AnyRegexOutput.Element(
                 input: text,
-                rawRange: Int(capture.start)..<Int(capture.end),
+                rawRange: (Int(capture.start) + baseOffset)..<(Int(capture.end) + baseOffset),
                 isUTF16: isUTF16,
                 name: nil,
             )

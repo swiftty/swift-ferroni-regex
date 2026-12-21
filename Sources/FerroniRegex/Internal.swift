@@ -28,9 +28,26 @@ extension Ferroni {
         _ value: String,
         _ body: (UnsafePointer<UInt8>?, Int) -> R,
     ) -> R {
-        value.utf8Span.span.withUnsafeBufferPointer { buffer in
+        value.utf8.withContiguousStorageIfAvailable { buffer in
             body(buffer.baseAddress, buffer.count)
         }
+            ?? value.utf8Span.span.withUnsafeBufferPointer { buffer in
+                body(buffer.baseAddress, buffer.count)
+            }
+    }
+
+    /// Runs `body` with the UTF-8 bytes of `value`. The pointer is only valid
+    /// during the call, and `body` must not store it.
+    static func withUTF8<R>(
+        _ value: Substring,
+        _ body: (UnsafePointer<UInt8>?, Int) -> R,
+    ) -> R {
+        value.utf8.withContiguousStorageIfAvailable { buffer in
+            body(buffer.baseAddress, buffer.count)
+        }
+            ?? value.utf8Span.span.withUnsafeBufferPointer { buffer in
+                body(buffer.baseAddress, buffer.count)
+            }
     }
 
     /// Copies a C string into a Swift string without freeing it.
@@ -67,7 +84,8 @@ extension Ferroni {
     /// Turns one match's group ranges from C into capture output elements.
     ///
     /// `offset` is the group index of the match inside `ranges` when several
-    /// matches share the array.
+    /// matches share the array. `baseOffset` shifts every reported range, for
+    /// when the searched text is a slice of `text`.
     static func elements(
         from ranges: FerroniFFIRanges,
         offset: Int,
@@ -75,6 +93,7 @@ extension Ferroni {
         in text: String,
         names: [String?],
         isUTF16: Bool = false,
+        baseOffset: Int = 0,
     ) -> [AnyRegexOutput.Element] {
         var result: [AnyRegexOutput.Element] = []
         result.reserveCapacity(count)
@@ -84,7 +103,8 @@ extension Ferroni {
             var rawRange: Range<Int>?
             if let data, offset + index < ranges.length, data[offset + index].matched {
                 let entry = data[offset + index]
-                rawRange = Int(entry.start)..<Int(entry.end)
+                rawRange =
+                    (Int(entry.start) + baseOffset)..<(Int(entry.end) + baseOffset)
             }
 
             result.append(
@@ -142,6 +162,40 @@ extension Duration {
             milliseconds += UInt64((attoseconds + attosecondsPerMillisecond - 1) / attosecondsPerMillisecond)
         }
         return milliseconds
+    }
+}
+
+/// A text to search, together with the string its match offsets are relative
+/// to.
+///
+/// A `Substring` is searched as its own text, but its matches are reported as
+/// offsets into the string it was sliced from, so the `String.Index` values
+/// stay usable with the original string as well.
+@usableFromInline
+struct SearchText {
+    /// The text the search runs over.
+    let text: Substring
+    /// The string match offsets are relative to.
+    let base: String
+
+    @usableFromInline
+    init(_ string: String) {
+        self.base = string
+        self.text = string[...]
+    }
+
+    @usableFromInline
+    init(_ substring: Substring) {
+        self.base = substring.base
+        self.text = substring
+    }
+
+    /// The offset of ``text`` in ``base``, in UTF-8 bytes or UTF-16 code units.
+    func offset(isUTF16: Bool = false) -> Int {
+        if isUTF16 {
+            return base.utf16.distance(from: base.utf16.startIndex, to: text.startIndex)
+        }
+        return base.utf8.distance(from: base.utf8.startIndex, to: text.startIndex)
     }
 }
 

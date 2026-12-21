@@ -91,6 +91,59 @@ struct RegexTests {
         #expect(matches.map { offsets($0, in: text) } == [0..<3, 4..<7, 8..<13])
     }
 
+    @Test func substringInputKeepsRangesInTheOriginalString() throws {
+        let text = "Date: 2026-02-12"
+        let start = text.index(text.startIndex, offsetBy: 6)
+        let substring = text[start...]
+        let regex = try Regex(#"\d{4}-\d{2}-\d{2}"#)
+        let match = try #require(try regex.firstMatch(in: substring))
+        #expect(match.range == start..<text.index(start, offsetBy: 10))
+        #expect(match.output[0].substring == "2026-02-12")
+        #expect(text[match.range] == "2026-02-12")
+    }
+
+    @Test func matchesInSubstring() throws {
+        let text = "one two three"
+        let substring = text[text.index(text.startIndex, offsetBy: 4)...]
+        let regex = try Regex(#"\w+"#)
+        let matches = try regex.matches(in: substring)
+        #expect(matches.map { $0.output[0].substring } == ["two", "three"])
+        #expect(matches.map { offsets($0, in: text) } == [4..<7, 8..<13])
+    }
+
+    @Test func substringCapturesAreShifted() throws {
+        let text = "xx a=1"
+        let substring = text[text.index(text.startIndex, offsetBy: 3)...]
+        let regex = try Regex(#"(\w+)=(\d)"#)
+        let match = try #require(try regex.firstMatch(in: substring))
+        #expect(match.output[1].substring == "a")
+        #expect(match.output[2].substring == "1")
+    }
+
+    @Test func substringIsTheWholeSearchText() throws {
+        let text = "ab"
+        let tail = text[text.index(after: text.startIndex)...]
+        let regex = try Regex(#"\Ab"#)
+        #expect(try regex.firstMatch(in: text) == nil)
+        #expect(try regex.firstMatch(in: tail) != nil)
+    }
+
+    @Test func nestedSubstringInput() throws {
+        let text = "0123456789"
+        let slice = text[text.index(text.startIndex, offsetBy: 2)...]
+        let nested = slice[slice.index(slice.startIndex, offsetBy: 3)...]
+        let match = try #require(try Regex("5").firstMatch(in: nested))
+        #expect(text[match.range] == "5")
+    }
+
+    @Test func emptySubstringInput() throws {
+        let text = "abc"
+        let empty = text[text.endIndex...]
+        let match = try #require(try Regex("").firstMatch(in: empty))
+        #expect(match.range == text.endIndex..<text.endIndex)
+        #expect(match.output[0].substring == "")
+    }
+
     @Test func matchesKeepCaptureGroups() throws {
         let regex = try Regex(#"(\w+)=(\d+)"#)
         let matches = try regex.matches(in: "a=1, b=22")
