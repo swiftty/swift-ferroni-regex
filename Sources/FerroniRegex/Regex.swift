@@ -47,15 +47,40 @@ public final class Regex: Sendable {
     }
 
     /// The first match in `text`, if any.
+    @inlinable
+    @inline(always)
     public func firstMatch(
         in text: String,
         options: Options = Options(),
+    ) throws -> Match? {
+        try firstMatch(in: SearchText(text), options: options)
+    }
+
+    /// The first match in `text`, if any.
+    ///
+    /// `text` is searched as its own string, but the match ranges are offsets
+    /// into the string it was sliced from, so their `String.Index` values work
+    /// with the original string too. `options.start` is an offset into `text`,
+    /// not into the original string.
+    @inlinable
+    @inline(always)
+    public func firstMatch(
+        in text: Substring,
+        options: Options = Options(),
+    ) throws -> Match? {
+        try firstMatch(in: SearchText(text), options: options)
+    }
+
+    @usableFromInline
+    func firstMatch(
+        in search: SearchText,
+        options: Options,
     ) throws -> Match? {
         var cOptions = options.cOptions
         var error = Ferroni.emptyError()
         var groups = Ferroni.emptyRanges()
         defer { ferroni_ffi_ranges_free(&groups) }
-        let result = Ferroni.withUTF8(text) { pointer, length in
+        let result = Ferroni.withUTF8(search.text) { pointer, length in
             ferroni_ffi_regex_captures(
                 storage.handle,
                 pointer,
@@ -68,13 +93,14 @@ public final class Regex: Sendable {
         try check(result, &error)
         guard result == 1 else { return nil }
         let output = AnyRegexOutput(
-            input: text,
+            input: search.base,
             elements: Ferroni.elements(
                 from: groups,
                 offset: 0,
                 count: storage.captureNames.count,
-                in: text,
+                in: search.base,
                 names: storage.captureNames,
+                baseOffset: search.offset(),
             ),
         )
         guard let whole = output.first, let rawRange = whole.rawRange else {
@@ -84,16 +110,41 @@ public final class Regex: Sendable {
     }
 
     /// Every non-overlapping match in `text`, in order.
+    @inlinable
+    @inline(always)
     public func matches(
         in text: String,
         options: Options = Options(),
+    ) throws -> [Match] {
+        try matches(in: SearchText(text), options: options)
+    }
+
+    /// Every non-overlapping match in `text`, in order.
+    ///
+    /// `text` is searched as its own string, but the match ranges are offsets
+    /// into the string it was sliced from, so their `String.Index` values work
+    /// with the original string too. `options.start` is an offset into `text`,
+    /// not into the original string.
+    @inlinable
+    @inline(always)
+    public func matches(
+        in text: Substring,
+        options: Options = Options(),
+    ) throws -> [Match] {
+        try matches(in: SearchText(text), options: options)
+    }
+
+    @usableFromInline
+    func matches(
+        in search: SearchText,
+        options: Options,
     ) throws -> [Match] {
         var cOptions = options.cOptions
         var error = Ferroni.emptyError()
         var groups = Ferroni.emptyRanges()
         var matchCount = 0
         defer { ferroni_ffi_ranges_free(&groups) }
-        let result = Ferroni.withUTF8(text) { pointer, length in
+        let result = Ferroni.withUTF8(search.text) { pointer, length in
             ferroni_ffi_regex_captures_all(
                 storage.handle,
                 pointer,
@@ -110,15 +161,17 @@ public final class Regex: Sendable {
         var matches: [Match] = []
         matches.reserveCapacity(matchCount)
         guard count > 0, groups.data != nil else { return matches }
+        let baseOffset = search.offset()
         for matchIndex in 0..<matchCount {
             let output = AnyRegexOutput(
-                input: text,
+                input: search.base,
                 elements: Ferroni.elements(
                     from: groups,
                     offset: matchIndex * count,
                     count: count,
-                    in: text,
+                    in: search.base,
                     names: storage.captureNames,
+                    baseOffset: baseOffset,
                 ),
             )
             guard let whole = output.first, let rawRange = whole.rawRange else {
