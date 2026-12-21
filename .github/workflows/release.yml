@@ -1,5 +1,6 @@
 # Builds CFerroni.artifactbundle, publishes it as a GitHub Release asset and
-# points Package.swift's binary target at that release.
+# points Package.swift's binary target at that release. With `build-artifact`
+# off, it only creates the GitHub Release for the next version.
 #
 # An artifact bundle is used instead of an XCFramework because XCFrameworks are
 # Apple-only (xcodebuild exists only on macOS), while the bundle also carries
@@ -10,6 +11,10 @@
 # `breaking`) bumps patch or major, and minor encodes the ferroni version from
 # Cargo.lock (passed as `minor_ref`).
 #
+# `build-artifact` (default true) builds CFerroni.artifactbundle and commits the
+# updated Package.swift as before. Uncheck it to only create the GitHub Release
+# for the next version: nothing is built and Package.swift is left untouched.
+#
 # The tag is created on the commit that contains the updated Package.swift, so
 # tag-based resolution (.package(url:, from:)) sees a manifest whose
 # url/checksum match the release.
@@ -17,7 +22,7 @@
 # Pushing to the default branch uses GITHUB_TOKEN, so branch protection must
 # allow it (or run the workflow with a PAT that can push).
 
-name: Release CFerroni Artifact Bundle
+name: release
 
 on:
   workflow_dispatch:
@@ -29,6 +34,11 @@ on:
         options:
           - update
           - breaking
+      build-artifact:
+        description: "Build and publish CFerroni.artifactbundle (uncheck to only create the GitHub Release)"
+        required: false
+        type: boolean
+        default: true
 
 concurrency:
   group: release-artifact-bundle
@@ -53,6 +63,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Add Apple and Linux targets
+        if: ${{ inputs.build-artifact }}
         run: |
           rustup target add \
             aarch64-apple-darwin \
@@ -60,14 +71,15 @@ jobs:
             x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
 
       - uses: Swatinem/rust-cache@v2.9.3
+        if: ${{ inputs.build-artifact }}
         with:
           workspaces: rust/ferroni-ffi
 
-      - name: latest release
+      - name: Get latest release version
         id: latest
         run: echo "version=$(git describe --tags --abbrev=0 2>/dev/null || echo 0.0.0)" >> "$GITHUB_OUTPUT"
 
-      - name: ferroni version
+      - name: Get ferroni version
         id: ferroni
         run: |
           set -euo pipefail
@@ -82,7 +94,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: compute next version
+      - name: Compute next version
         id: nextversion
         uses: swiftty/nextversion-refver@v0.0.1
         with:
@@ -91,12 +103,14 @@ jobs:
           from: ${{ steps.latest.outputs.version }}
 
       - name: Build Artifact Bundle
+        if: ${{ inputs.build-artifact }}
         env:
           VERSION: ${{ steps.nextversion.outputs.version }}
         run: ./scripts/build-artifactbundle.sh
 
       - name: Package Artifact Bundle
         id: package
+        if: ${{ inputs.build-artifact }}
         run: |
           set -euo pipefail
           rm -f "$BINARY_ASSET"
@@ -109,6 +123,7 @@ jobs:
 
       - name: Commit Package.swift
         id: commit
+        if: ${{ inputs.build-artifact }}
         env:
           TAG: ${{ steps.nextversion.outputs.tag }}
           CHECKSUM: ${{ steps.package.outputs.checksum }}
@@ -130,6 +145,7 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
+        if: ${{ inputs.build-artifact }}
         uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: ${{ steps.nextversion.outputs.tag }}
@@ -154,5 +170,21 @@ jobs:
                 checksum: "${{ steps.package.outputs.checksum }}"
             )
             ```
+
+            See THIRD_PARTY_NOTICES.md for license notices.
+
+      - name: Create GitHub Release (version only)
+        if: ${{ ! inputs.build-artifact }}
+        uses: softprops/action-gh-release@v3.1.0
+        with:
+          tag_name: ${{ steps.nextversion.outputs.tag }}
+          name: ${{ steps.nextversion.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            ## ${{ steps.nextversion.outputs.tag }}
+
+            - Released from `${{ github.sha }}`
+            - Source-only release: `CFerroni.artifactbundle` was not rebuilt and
+              `Package.swift` is unchanged.
 
             See THIRD_PARTY_NOTICES.md for license notices.
