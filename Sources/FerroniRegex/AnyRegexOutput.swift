@@ -4,7 +4,7 @@
 /// It is a collection with one ``Element`` per capture group, starting
 /// with the whole match at index 0. A group that did not participate in
 /// the match has no range and no substring.
-public struct AnyRegexOutput: Sendable, Hashable {
+public struct AnyRegexOutput: Sendable {
     /// One capture group.
     public struct Element: Sendable, Hashable {
         let input: String
@@ -46,14 +46,44 @@ public struct AnyRegexOutput: Sendable, Hashable {
         }
     }
 
+    /// Where the elements live.
+    ///
+    /// A match with no capture groups has exactly one element, kept inline so
+    /// that no array is allocated. Several elements are a slice of the flat
+    /// array a whole search filled, so the matches of a multi-match search
+    /// share one allocation. A slice keeps the whole flat array alive, which
+    /// is the same memory the search materialized anyway.
+    enum Storage: Sendable, Hashable {
+        case single(Element)
+        case slice(ArraySlice<Element>)
+    }
+
     let input: String
 
     /// One element per group, starting with group 0.
-    let elements: [Element]
+    let storage: Storage
+
+    init(input: String, element: Element) {
+        self.input = input
+        self.storage = .single(element)
+    }
 
     init(input: String, elements: [Element]) {
         self.input = input
-        self.elements = elements
+        if elements.count == 1 {
+            self.storage = .single(elements[0])
+        } else {
+            self.storage = .slice(elements[...])
+        }
+    }
+
+    init(input: String, elements: ArraySlice<Element>) {
+        self.input = input
+        if elements.count == 1 {
+            self.storage = .single(elements[elements.startIndex])
+        } else {
+            self.storage = .slice(elements)
+        }
     }
 
     /// The element with the given name, or `nil`.
@@ -62,10 +92,38 @@ public struct AnyRegexOutput: Sendable, Hashable {
     }
 }
 
+extension AnyRegexOutput: Equatable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.input == rhs.input && lhs.elementsEqual(rhs)
+    }
+}
+
+extension AnyRegexOutput: Hashable {
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(input)
+        for element in self {
+            hasher.combine(element)
+        }
+    }
+}
+
 extension AnyRegexOutput: RandomAccessCollection {
-    public var startIndex: Int { elements.startIndex }
-    public var endIndex: Int { elements.endIndex }
+    public var startIndex: Int { 0 }
+
+    public var endIndex: Int {
+        switch storage {
+        case .single: 1
+        case .slice(let elements): elements.count
+        }
+    }
+
     public func index(after i: Int) -> Int { i + 1 }
     public func index(before i: Int) -> Int { i - 1 }
-    public subscript(position: Int) -> Element { elements[position] }
+
+    public subscript(position: Int) -> Element {
+        switch storage {
+        case .single(let element): element
+        case .slice(let elements): elements[elements.startIndex + position]
+        }
+    }
 }

@@ -81,6 +81,35 @@ extension Ferroni {
         )
     }
 
+    /// Turns the group range at `index` from C into a capture output element.
+    ///
+    /// `baseOffset` shifts the reported range, for when the searched text is
+    /// a slice of `text`.
+    @inline(__always)
+    static func element(
+        from ranges: FerroniFFIRanges,
+        index: Int,
+        in text: String,
+        names: [String?],
+        isUTF16: Bool = false,
+        baseOffset: Int = 0,
+    ) -> AnyRegexOutput.Element {
+        let name = index < names.count ? names[index] : nil
+        var rawRange: Range<Int>?
+        if let data = ranges.data, index < ranges.length {
+            let entry = data[index]
+            if entry.matched {
+                rawRange = (Int(entry.start) + baseOffset)..<(Int(entry.end) + baseOffset)
+            }
+        }
+        return AnyRegexOutput.Element(
+            input: text,
+            rawRange: rawRange,
+            isUTF16: isUTF16,
+            name: name,
+        )
+    }
+
     /// Turns one match's group ranges from C into capture output elements.
     ///
     /// `offset` is the group index of the match inside `ranges` when several
@@ -98,15 +127,18 @@ extension Ferroni {
         var result: [AnyRegexOutput.Element] = []
         result.reserveCapacity(count)
         let data = ranges.data
+        let length = ranges.length
+        let nameCount = names.count
         for index in 0..<count {
-            let name = names.indices.contains(index) ? names[index] : nil
+            let name = index < nameCount ? names[index] : nil
             var rawRange: Range<Int>?
-            if let data, offset + index < ranges.length, data[offset + index].matched {
-                let entry = data[offset + index]
-                rawRange =
-                    (Int(entry.start) + baseOffset)..<(Int(entry.end) + baseOffset)
+            let position = offset + index
+            if let data, position < length {
+                let entry = data[position]
+                if entry.matched {
+                    rawRange = (Int(entry.start) + baseOffset)..<(Int(entry.end) + baseOffset)
+                }
             }
-
             result.append(
                 AnyRegexOutput.Element(
                     input: text,

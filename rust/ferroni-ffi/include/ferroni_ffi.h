@@ -294,9 +294,11 @@ void ferroni_ffi_scanner_free(FerroniFFIScanner *scanner);
  * not the start of the search (\G).
  *
  * Returns 1 = match, 0 = no match, -1 = error. On a match out_index and
- * out_captures are written; the captures must be released with
- * ferroni_ffi_captures_free. On no match out_captures is left empty.
- * out_index and out_captures may be NULL. */
+ * out_captures are written. out_captures may hold the allocation of an
+ * earlier search: it is then reused instead of allocating again, so callers
+ * keep one buffer across searches and release it once with
+ * ferroni_ffi_captures_free. On no match (or error) out_captures is left
+ * untouched. out_index and out_captures may be NULL. */
 int32_t ferroni_ffi_scanner_find_next_match(FerroniFFIScanner *scanner,
                                            const uint8_t *text,
                                            size_t text_length,
