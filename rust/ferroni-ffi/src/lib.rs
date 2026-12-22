@@ -24,8 +24,8 @@ use ferroni::oniguruma::{
     ONIG_OPTION_NEGATE_SINGLELINE, ONIG_OPTION_SINGLELINE, OnigOptionType,
 };
 use ferroni::{
-    CaptureIndex, Captures, Match, OnigString, Regex, RegexBuilder, RegexError, Scanner,
-    ScannerConfig, ScannerFindOptions, ScannerMatch, ScannerPatternCache, SearchOptions, Syntax,
+    Captures, Match, OnigString, Regex, RegexBuilder, RegexError, Scanner, ScannerConfig,
+    ScannerFindOptions, ScannerMatch, ScannerPatternCache, SearchOptions, Syntax,
 };
 
 // === Error kinds (keep in sync with ferroni_ffi.h) ===
@@ -464,20 +464,13 @@ fn scanner_config_from(config: &FerroniFFIScannerConfig) -> (ScannerConfig, bool
     (scanner_config, config.optimize_backtracking)
 }
 
-fn capture_indices(captures: &[CaptureIndex]) -> Vec<FerroniFFICaptureIndex> {
-    captures
-        .iter()
-        .map(|capture| FerroniFFICaptureIndex {
-            start: capture.start,
-            end: capture.end,
-            length: capture.length,
-        })
-        .collect()
-}
-
 /// Writes the search result to the out parameters. `result` is None when the
 /// Rust side panicked (the error is already set), Some(None) for no match and
 /// Some(Some(match)) for a match.
+///
+/// `out_captures` may hold the allocation of an earlier search; it is reused
+/// so callers can keep one buffer across searches. On no match it is left
+/// untouched.
 unsafe fn finish_scanner_search(
     result: Option<Option<ScannerMatch>>,
     out_index: *mut usize,
@@ -485,20 +478,34 @@ unsafe fn finish_scanner_search(
 ) -> i32 {
     match result {
         None => -1,
-        Some(None) => {
-            if !out_captures.is_null() {
-                // SAFETY: the caller passes a writable pointer.
-                unsafe { out_captures.write(FerroniFFICaptures::empty()) };
-            }
-            0
-        }
+        Some(None) => 0,
         Some(Some(found)) => {
             if !out_index.is_null() {
                 // SAFETY: the caller passes a writable pointer.
                 unsafe { out_index.write(found.index) };
             }
             if !out_captures.is_null() {
-                let values = capture_indices(found.captures());
+                // SAFETY: the caller passes a writable pointer to a value it
+                // owns until ferroni_ffi_captures_free.
+                let captures = unsafe { &mut *out_captures };
+                let mut values = if captures.data.is_null() {
+                    Vec::new()
+                } else {
+                    // SAFETY: a non-empty buffer came from a previous call
+                    // through FerroniFFICaptures::from_vec and has not been
+                    // freed since.
+                    unsafe {
+                        Vec::from_raw_parts(captures.data, captures.length, captures.capacity)
+                    }
+                };
+                values.clear();
+                values.extend(found.captures().iter().map(|capture| {
+                    FerroniFFICaptureIndex {
+                        start: capture.start,
+                        end: capture.end,
+                        length: capture.length,
+                    }
+                }));
                 // SAFETY: the caller passes a writable pointer.
                 unsafe { out_captures.write(FerroniFFICaptures::from_vec(values)) };
             }

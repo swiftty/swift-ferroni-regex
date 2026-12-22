@@ -19,6 +19,9 @@ import CFerroni
 public final class Scanner {
     private let handle: OpaquePointer
     private let cache: PatternCache?
+    /// One captures buffer reused by every search; the C side reuses its
+    /// allocation instead of allocating per search.
+    private var captures = Ferroni.emptyCaptures()
 
     /// Options for one ``Scanner`` search.
     public struct Options: Sendable, Hashable {
@@ -107,6 +110,7 @@ public final class Scanner {
 
     deinit {
         ferroni_ffi_scanner_free(handle)
+        ferroni_ffi_captures_free(&captures)
     }
 
     private static func makeHandle(
@@ -246,8 +250,6 @@ public final class Scanner {
         options: Options,
     ) throws -> (index: Int, match: Regex.Match)? {
         var index = 0
-        var captures = Ferroni.emptyCaptures()
-        defer { ferroni_ffi_captures_free(&captures) }
         var error = Ferroni.emptyError()
         let result = Ferroni.withUTF8(search.text) { pointer, length in
             if let id {
@@ -303,15 +305,33 @@ public final class Scanner {
                     message: "ferroni scanner search failed",
                 )
         }
-        guard result == 1 else { return nil }
-        let elements = elements(
-            from: captures,
-            in: search.base,
-            isUTF16: isUTF16,
-            baseOffset: search.offset(isUTF16: isUTF16),
-        )
-        guard let rawRange = elements.first?.rawRange else { return nil }
-        let output = AnyRegexOutput(input: search.base, elements: elements)
+        guard result == 1, let data = captures.data, captures.length > 0 else { return nil }
+        let baseOffset = search.offset(isUTF16: isUTF16)
+        let rawRange = (Int(data[0].start) + baseOffset)..<(Int(data[0].end) + baseOffset)
+        let output: AnyRegexOutput
+        if captures.length == 1 {
+            // The common case of a pattern without groups: keep the only
+            // element inline instead of building an array for it.
+            output = AnyRegexOutput(
+                input: search.base,
+                element: AnyRegexOutput.Element(
+                    input: search.base,
+                    rawRange: rawRange,
+                    isUTF16: isUTF16,
+                    name: nil,
+                ),
+            )
+        } else {
+            output = AnyRegexOutput(
+                input: search.base,
+                elements: elements(
+                    from: captures,
+                    in: search.base,
+                    isUTF16: isUTF16,
+                    baseOffset: baseOffset,
+                ),
+            )
+        }
         return (
             index: Int(index),
             match: Regex.Match(output: output, rawRange: rawRange, isUTF16: isUTF16),

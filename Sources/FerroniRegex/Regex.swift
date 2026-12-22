@@ -91,22 +91,40 @@ public final class Regex: Sendable {
             )
         }
         try check(result, &error)
-        guard result == 1 else { return nil }
-        let output = AnyRegexOutput(
-            input: search.base,
-            elements: Ferroni.elements(
-                from: groups,
-                offset: 0,
-                count: storage.captureNames.count,
-                in: search.base,
-                names: storage.captureNames,
-                baseOffset: search.offset(),
-            ),
-        )
-        guard let whole = output.first, let rawRange = whole.rawRange else {
+        guard result == 1, let data = groups.data, groups.length > 0, data[0].matched else {
             return nil
         }
-        return Match(output: output, rawRange: rawRange)
+        let baseOffset = search.offset()
+        let rawRange = (Int(data[0].start) + baseOffset)..<(Int(data[0].end) + baseOffset)
+        let count = storage.captureNames.count
+        if count == 1 {
+            // No capture groups: keep the only element inline.
+            let element = Ferroni.element(
+                from: groups,
+                index: 0,
+                in: search.base,
+                names: storage.captureNames,
+                baseOffset: baseOffset,
+            )
+            return Match(
+                output: AnyRegexOutput(input: search.base, element: element),
+                rawRange: rawRange,
+            )
+        }
+        return Match(
+            output: AnyRegexOutput(
+                input: search.base,
+                elements: Ferroni.elements(
+                    from: groups,
+                    offset: 0,
+                    count: count,
+                    in: search.base,
+                    names: storage.captureNames,
+                    baseOffset: baseOffset,
+                ),
+            ),
+            rawRange: rawRange,
+        )
     }
 
     /// Every non-overlapping match in `text`, in order.
@@ -158,26 +176,38 @@ public final class Regex: Sendable {
         try check(result, &error)
 
         let count = storage.captureNames.count
+        guard matchCount > 0, count > 0, let data = groups.data else { return [] }
+        let baseOffset = search.offset()
+        let names = storage.captureNames
+        var flat: [AnyRegexOutput.Element] = []
+        flat.reserveCapacity(matchCount * count)
+        for position in 0..<(matchCount * count) {
+            flat.append(
+                Ferroni.element(
+                    from: groups,
+                    index: position,
+                    in: search.base,
+                    names: names,
+                    baseOffset: baseOffset,
+                )
+            )
+        }
         var matches: [Match] = []
         matches.reserveCapacity(matchCount)
-        guard count > 0, groups.data != nil else { return matches }
-        let baseOffset = search.offset()
         for matchIndex in 0..<matchCount {
-            let output = AnyRegexOutput(
-                input: search.base,
-                elements: Ferroni.elements(
-                    from: groups,
-                    offset: matchIndex * count,
-                    count: count,
-                    in: search.base,
-                    names: storage.captureNames,
-                    baseOffset: baseOffset,
-                ),
+            let start = matchIndex * count
+            let entry = data[start]
+            guard entry.matched else { continue }
+            let rawRange = (Int(entry.start) + baseOffset)..<(Int(entry.end) + baseOffset)
+            matches.append(
+                Match(
+                    output: AnyRegexOutput(
+                        input: search.base,
+                        elements: flat[start..<(start + count)],
+                    ),
+                    rawRange: rawRange,
+                )
             )
-            guard let whole = output.first, let rawRange = whole.rawRange else {
-                continue
-            }
-            matches.append(Match(output: output, rawRange: rawRange))
         }
         return matches
     }
