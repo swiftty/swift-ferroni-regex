@@ -98,30 +98,26 @@ public final class Regex: Sendable {
         let rawRange = (Int(data[0].start) + baseOffset)..<(Int(data[0].end) + baseOffset)
         let count = storage.captureNames.count
         if count == 1 {
-            // No capture groups: keep the only element inline.
-            let element = Ferroni.element(
-                from: groups,
-                index: 0,
-                in: search.base,
-                names: storage.captureNames,
-                baseOffset: baseOffset,
-            )
+            // No capture groups: keep the only range inline.
             return Match(
-                output: AnyRegexOutput(input: search.base, element: element),
+                output: AnyRegexOutput(
+                    input: search.base,
+                    rawRange: rawRange,
+                    name: storage.captureNames.first ?? nil,
+                ),
                 rawRange: rawRange,
             )
         }
         return Match(
             output: AnyRegexOutput(
                 input: search.base,
-                elements: Ferroni.elements(
+                ranges: Ferroni.ranges(
                     from: groups,
                     offset: 0,
                     count: count,
-                    in: search.base,
-                    names: storage.captureNames,
                     baseOffset: baseOffset,
                 ),
+                names: storage.captureNames,
             ),
             rawRange: rawRange,
         )
@@ -179,15 +175,13 @@ public final class Regex: Sendable {
         guard matchCount > 0, count > 0, let data = groups.data else { return [] }
         let baseOffset = search.offset()
         let names = storage.captureNames
-        var flat: [AnyRegexOutput.Element] = []
+        var flat: [Range<Int>?] = []
         flat.reserveCapacity(matchCount * count)
         for position in 0..<(matchCount * count) {
             flat.append(
-                Ferroni.element(
+                Ferroni.range(
                     from: groups,
                     index: position,
-                    in: search.base,
-                    names: names,
                     baseOffset: baseOffset,
                 )
             )
@@ -203,7 +197,8 @@ public final class Regex: Sendable {
                 Match(
                     output: AnyRegexOutput(
                         input: search.base,
-                        elements: flat[start..<(start + count)],
+                        ranges: flat[start..<(start + count)],
+                        names: names,
                     ),
                     rawRange: rawRange,
                 )
