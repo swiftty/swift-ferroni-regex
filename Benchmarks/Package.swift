@@ -9,7 +9,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: ".."),
-        .package(url: "https://github.com/ordo-one/benchmark.git", from: "1.44.1"),
+        .package(url: "https://github.com/ordo-one/benchmark.git", from: "1.45.0"),
     ],
     targets: [
         .executableTarget(
