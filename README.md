@@ -165,6 +165,35 @@ let nested = try Scanner([#"\w+"#, #""[^"]*""#], cache: cache)
 print(cache.count)  // 3 distinct patterns
 ```
 
+### Precompiled patterns
+
+A pattern cache can export its compiled programs so another process skips
+compilation. Export the archive where the patterns are first compiled, ship the
+bytes with the app, and attach them to a fresh cache at runtime:
+
+```swift
+// Build step: compile once and write the archive.
+let buildCache = Scanner.PatternCache()
+_ = try Scanner([#"//.*$"#, #""[^"]*""#, #"\w+"#], cache: buildCache)
+let archive = try buildCache.exportPrecompiled()
+try archive.write(to: archiveURL)
+
+// Runtime: decode programs lazily instead of compiling them.
+let runtimeCache = Scanner.PatternCache()
+runtimeCache.addPrecompiled(try PrecompiledPatterns(data: Data(contentsOf: archiveURL)))
+let scanner = try Scanner([#"//.*$"#, #""[^"]*""#, #"\w+"#], cache: runtimeCache)
+
+// Drop the archive again; decoded patterns stay in the cache.
+runtimeCache.clearPrecompiled()
+```
+
+Keep the original patterns and compatible compile settings: the archive is
+indexed by pattern text and settings. Attaching an archive decodes nothing;
+programs load on demand, and absent, incompatible or corrupt entries fall back
+to the compiler. Use archives from a trusted producer, because validation checks
+structure and corruption, not whether a program implements the pattern it
+claims to.
+
 ## License
 
 - This repository (the Swift wrapper and the Rust FFI bridge): MIT

@@ -23,6 +23,7 @@ use ferroni::oniguruma::{
     ONIG_OPTION_CAPTURE_GROUP, ONIG_OPTION_EXTEND, ONIG_OPTION_IGNORECASE, ONIG_OPTION_MULTILINE,
     ONIG_OPTION_NEGATE_SINGLELINE, ONIG_OPTION_SINGLELINE, OnigOptionType,
 };
+use ferroni::scanner::{PrecompiledError, PrecompiledPatterns};
 use ferroni::{
     Captures, Match, OnigString, Regex, RegexBuilder, RegexError, Scanner, ScannerConfig,
     ScannerFindOptions, ScannerMatch, ScannerPatternCache, SearchOptions, Syntax,
@@ -40,6 +41,7 @@ const ERROR_INVALID_ARGUMENT: u32 = 6;
 const ERROR_INTERNAL: u32 = 7;
 const ERROR_OTHER: u32 = 8;
 const ERROR_PANIC: u32 = 9;
+const ERROR_PRECOMPILED: u32 = 10;
 
 // === FFI types ===
 
@@ -60,8 +62,7 @@ impl FerroniFFIString {
         }
     }
 
-    fn from_string(value: String) -> Self {
-        let mut bytes = value.into_bytes();
+    fn from_bytes(mut bytes: Vec<u8>) -> Self {
         if bytes.is_empty() {
             return Self::empty();
         }
@@ -72,6 +73,10 @@ impl FerroniFFIString {
         };
         std::mem::forget(bytes);
         result
+    }
+
+    fn from_string(value: String) -> Self {
+        Self::from_bytes(value.into_bytes())
     }
 }
 
@@ -277,6 +282,11 @@ pub struct FerroniFFIScannerPatternCache {
     cache: ScannerPatternCache,
 }
 
+/// Indexed archive of scanner programs exported by a pattern cache.
+pub struct FerroniFFIPrecompiledPatterns {
+    patterns: PrecompiledPatterns,
+}
+
 // === Helpers ===
 
 unsafe fn clear_error(error: *mut FerroniFFIError) {
@@ -323,6 +333,11 @@ fn error_kind(error: &RegexError) -> u32 {
 unsafe fn set_regex_error(error: *mut FerroniFFIError, value: RegexError) {
     // SAFETY: forwarded from the caller's contract.
     unsafe { set_error(error, error_kind(&value), value.code(), value.to_string()) };
+}
+
+unsafe fn set_precompiled_error(error: *mut FerroniFFIError, value: PrecompiledError) {
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { set_error(error, ERROR_PRECOMPILED, 0, value.to_string()) };
 }
 
 fn panic_message(payload: Box<dyn Any + Send>) -> String {
@@ -499,13 +514,16 @@ unsafe fn finish_scanner_search(
                     }
                 };
                 values.clear();
-                values.extend(found.captures().iter().map(|capture| {
-                    FerroniFFICaptureIndex {
-                        start: capture.start,
-                        end: capture.end,
-                        length: capture.length,
-                    }
-                }));
+                values.extend(
+                    found
+                        .captures()
+                        .iter()
+                        .map(|capture| FerroniFFICaptureIndex {
+                            start: capture.start,
+                            end: capture.end,
+                            length: capture.length,
+                        }),
+                );
                 // SAFETY: the caller passes a writable pointer.
                 unsafe { out_captures.write(FerroniFFICaptures::from_vec(values)) };
             }
@@ -1547,5 +1565,143 @@ pub unsafe extern "C" fn ferroni_ffi_scanner_pattern_cache_clear(
 ) {
     if let Some(cache) = unsafe { cache.as_mut() } {
         cache.cache.clear();
+    }
+}
+
+// === Precompiled scanner programs ===
+
+/// Opens a precompiled archive. Only its header and index are checked here;
+/// programs decode lazily when a scanner misses its pattern cache.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferroni_ffi_precompiled_patterns_from_bytes(
+    data: *const u8,
+    length: usize,
+    error: *mut FerroniFFIError,
+) -> *mut FerroniFFIPrecompiledPatterns {
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { clear_error(error) };
+    let bytes = if length == 0 {
+        Vec::new()
+    } else if data.is_null() {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { set_error(error, ERROR_INVALID_ARGUMENT, 0, "archive pointer is null") };
+        return ptr::null_mut();
+    } else {
+        // SAFETY: the caller passes length readable bytes.
+        unsafe { slice::from_raw_parts(data, length) }.to_vec()
+    };
+
+    // SAFETY: forwarded from the caller's contract.
+    unsafe {
+        guard(
+            error,
+            ptr::null_mut(),
+            || match PrecompiledPatterns::from_bytes(bytes) {
+                Ok(patterns) => Box::into_raw(Box::new(FerroniFFIPrecompiledPatterns { patterns })),
+                Err(value) => {
+                    set_precompiled_error(error, value);
+                    ptr::null_mut()
+                }
+            },
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferroni_ffi_precompiled_patterns_free(
+    patterns: *mut FerroniFFIPrecompiledPatterns,
+) {
+    if patterns.is_null() {
+        return;
+    }
+    // SAFETY: the pointer came from ferroni_ffi_precompiled_patterns_from_bytes
+    // and is freed once.
+    drop(unsafe { Box::from_raw(patterns) });
+}
+
+/// Number of indexed programs, including ones not decoded yet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferroni_ffi_precompiled_patterns_len(
+    patterns: *const FerroniFFIPrecompiledPatterns,
+) -> usize {
+    // SAFETY: the caller promises a live handle.
+    unsafe { patterns.as_ref() }.map_or(0, |patterns| patterns.patterns.len())
+}
+
+/// Whether the archive indexes no programs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferroni_ffi_precompiled_patterns_is_empty(
+    patterns: *const FerroniFFIPrecompiledPatterns,
+) -> bool {
+    // SAFETY: the caller promises a live handle.
+    unsafe { patterns.as_ref() }.is_none_or(|patterns| patterns.patterns.is_empty())
+}
+
+/// Attaches an archive to consult on cache misses. The archive is shared, not
+/// consumed, so the caller keeps ownership of `patterns`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferroni_ffi_scanner_pattern_cache_add_precompiled(
+    cache: *mut FerroniFFIScannerPatternCache,
+    patterns: *const FerroniFFIPrecompiledPatterns,
+) -> bool {
+    let Some(cache) = (unsafe { cache.as_mut() }) else {
+        return false;
+    };
+    let Some(patterns) = (unsafe { patterns.as_ref() }) else {
+        return false;
+    };
+    cache.cache.add_precompiled(patterns.patterns.clone());
+    true
+}
+
+/// Removes attached archives. Decoded programs and existing scanners stay.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferroni_ffi_scanner_pattern_cache_clear_precompiled(
+    cache: *mut FerroniFFIScannerPatternCache,
+) {
+    if let Some(cache) = unsafe { cache.as_mut() } {
+        cache.cache.clear_precompiled();
+    }
+}
+
+/// Exports the cache's decoded programs. Returns 0 on success and -1 on error;
+/// the archive bytes are written to `out_bytes` and must be freed with
+/// ferroni_ffi_string_free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ferroni_ffi_scanner_pattern_cache_export_precompiled(
+    cache: *const FerroniFFIScannerPatternCache,
+    out_bytes: *mut FerroniFFIString,
+    error: *mut FerroniFFIError,
+) -> i32 {
+    // SAFETY: forwarded from the caller's contract.
+    unsafe { clear_error(error) };
+    let Some(cache) = (unsafe { cache.as_ref() }) else {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe {
+            set_error(
+                error,
+                ERROR_INVALID_ARGUMENT,
+                0,
+                "pattern cache handle is null",
+            )
+        };
+        return -1;
+    };
+
+    // SAFETY: forwarded from the caller's contract.
+    unsafe {
+        guard(error, -1, || match cache.cache.export_precompiled() {
+            Ok(bytes) => {
+                if !out_bytes.is_null() {
+                    // SAFETY: the caller passes a writable pointer.
+                    out_bytes.write(FerroniFFIString::from_bytes(bytes));
+                }
+                0
+            }
+            Err(value) => {
+                set_precompiled_error(error, value);
+                -1
+            }
+        })
     }
 }

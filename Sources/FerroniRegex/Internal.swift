@@ -81,56 +81,38 @@ extension Ferroni {
         )
     }
 
-    /// Turns the group range at `index` from C into a capture output element.
+    /// Turns the group range at `index` from C into a raw offset range.
     ///
     /// `baseOffset` shifts the reported range, for when the searched text is
     /// a slice of `text`.
     @inline(__always)
-    static func element(
+    static func range(
         from ranges: FerroniFFIRanges,
         index: Int,
-        in text: String,
-        names: [String?],
-        isUTF16: Bool = false,
         baseOffset: Int = 0,
-    ) -> AnyRegexOutput.Element {
-        let name = index < names.count ? names[index] : nil
-        var rawRange: Range<Int>?
-        if let data = ranges.data, index < ranges.length {
-            let entry = data[index]
-            if entry.matched {
-                rawRange = (Int(entry.start) + baseOffset)..<(Int(entry.end) + baseOffset)
-            }
-        }
-        return AnyRegexOutput.Element(
-            input: text,
-            rawRange: rawRange,
-            isUTF16: isUTF16,
-            name: name,
-        )
+    ) -> Range<Int>? {
+        guard let data = ranges.data, index < ranges.length else { return nil }
+        let entry = data[index]
+        guard entry.matched else { return nil }
+        return (Int(entry.start) + baseOffset)..<(Int(entry.end) + baseOffset)
     }
 
-    /// Turns one match's group ranges from C into capture output elements.
+    /// Turns one match's group ranges from C into raw offset ranges.
     ///
     /// `offset` is the group index of the match inside `ranges` when several
     /// matches share the array. `baseOffset` shifts every reported range, for
     /// when the searched text is a slice of `text`.
-    static func elements(
+    static func ranges(
         from ranges: FerroniFFIRanges,
         offset: Int,
         count: Int,
-        in text: String,
-        names: [String?],
-        isUTF16: Bool = false,
         baseOffset: Int = 0,
-    ) -> [AnyRegexOutput.Element] {
-        var result: [AnyRegexOutput.Element] = []
+    ) -> [Range<Int>?] {
+        var result: [Range<Int>?] = []
         result.reserveCapacity(count)
         let data = ranges.data
         let length = ranges.length
-        let nameCount = names.count
         for index in 0..<count {
-            let name = index < nameCount ? names[index] : nil
             var rawRange: Range<Int>?
             let position = offset + index
             if let data, position < length {
@@ -139,14 +121,7 @@ extension Ferroni {
                     rawRange = (Int(entry.start) + baseOffset)..<(Int(entry.end) + baseOffset)
                 }
             }
-            result.append(
-                AnyRegexOutput.Element(
-                    input: text,
-                    rawRange: rawRange,
-                    isUTF16: isUTF16,
-                    name: name,
-                )
-            )
+            result.append(rawRange)
         }
         return result
     }

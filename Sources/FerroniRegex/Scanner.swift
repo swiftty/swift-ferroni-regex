@@ -311,25 +311,17 @@ public final class Scanner {
         let output: AnyRegexOutput
         if captures.length == 1 {
             // The common case of a pattern without groups: keep the only
-            // element inline instead of building an array for it.
+            // capture inline instead of building an array for it.
             output = AnyRegexOutput(
                 input: search.base,
-                element: AnyRegexOutput.Element(
-                    input: search.base,
-                    rawRange: rawRange,
-                    isUTF16: isUTF16,
-                    name: nil,
-                ),
+                rawRange: rawRange,
+                isUTF16: isUTF16,
             )
         } else {
             output = AnyRegexOutput(
                 input: search.base,
-                elements: elements(
-                    from: captures,
-                    in: search.base,
-                    isUTF16: isUTF16,
-                    baseOffset: baseOffset,
-                ),
+                isUTF16: isUTF16,
+                ranges: Self.ranges(from: captures, baseOffset: baseOffset),
             )
         }
         return (
@@ -338,21 +330,14 @@ public final class Scanner {
         )
     }
 
-    private static func elements(
+    private static func ranges(
         from captures: FerroniFFICaptures,
-        in text: String,
-        isUTF16: Bool,
         baseOffset: Int,
-    ) -> [AnyRegexOutput.Element] {
+    ) -> [Range<Int>?] {
         guard let data = captures.data else { return [] }
         return (0..<Int(captures.length)).map { offset in
             let capture = data[offset]
-            return AnyRegexOutput.Element(
-                input: text,
-                rawRange: (Int(capture.start) + baseOffset)..<(Int(capture.end) + baseOffset),
-                isUTF16: isUTF16,
-                name: nil,
-            )
+            return (Int(capture.start) + baseOffset)..<(Int(capture.end) + baseOffset)
         }
     }
 
