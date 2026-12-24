@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import FerroniRegex
@@ -264,6 +265,72 @@ struct ScannerTests {
 
         // The scanner keeps its compiled pattern after the cache is cleared.
         #expect(try scanner.findNextMatch(in: "word")?.index == 0)
+    }
+
+    @Test func precompiledArchiveRoundTrips() throws {
+        let patterns = [#"\d+"#, #"\w+"#]
+        let options = CompileOptions(capturesUnnamedGroups: true)
+        let producer = Scanner.PatternCache()
+        _ = try Scanner(patterns, options: options, cache: producer)
+        let data = try producer.exportPrecompiled()
+        #expect(!data.isEmpty)
+
+        let archive = try PrecompiledPatterns(data: data)
+        #expect(archive.count == 2)
+        #expect(!archive.isEmpty)
+
+        let consumer = Scanner.PatternCache()
+        consumer.addPrecompiled(archive)
+        let scanner = try Scanner(patterns, options: options, cache: consumer)
+        #expect(consumer.count == 2)
+        #expect(try scanner.findNextMatch(in: "a1")?.index == 1)
+    }
+
+    @Test func precompiledArchiveLoadsOnlyRequestedPatterns() throws {
+        let producer = Scanner.PatternCache()
+        _ = try Scanner([#"\d+"#, #"\w+"#], cache: producer)
+        let archive = try PrecompiledPatterns(data: try producer.exportPrecompiled())
+
+        let consumer = Scanner.PatternCache()
+        consumer.addPrecompiled(archive)
+        // Attaching an archive decodes nothing.
+        #expect(consumer.isEmpty)
+
+        _ = try Scanner([#"\d+"#], cache: consumer)
+        #expect(consumer.count == 1)
+    }
+
+    @Test func precompiledArchiveOfEmptyCache() throws {
+        let cache = Scanner.PatternCache()
+        let archive = try PrecompiledPatterns(data: try cache.exportPrecompiled())
+        #expect(archive.isEmpty)
+        #expect(archive.count == 0)
+    }
+
+    @Test func precompiledArchiveClearKeepsDecodedPatterns() throws {
+        let producer = Scanner.PatternCache()
+        _ = try Scanner([#"\d+"#], cache: producer)
+        let archive = try PrecompiledPatterns(data: try producer.exportPrecompiled())
+
+        let consumer = Scanner.PatternCache()
+        consumer.addPrecompiled(archive)
+        _ = try Scanner([#"\d+"#], cache: consumer)
+        #expect(consumer.count == 1)
+
+        consumer.clearPrecompiled()
+        // The decoded pattern stays in the cache.
+        #expect(consumer.count == 1)
+    }
+
+    @Test func invalidPrecompiledArchiveThrows() {
+        do {
+            _ = try PrecompiledPatterns(data: Data([0, 1, 2, 3]))
+            Issue.record("expected invalid archive bytes to throw")
+        } catch let error as RegexError {
+            #expect(error.kind == .precompiled)
+        } catch {
+            Issue.record("unexpected error: \(error)")
+        }
     }
 
     @Test func capturesUnnamedGroups() throws {

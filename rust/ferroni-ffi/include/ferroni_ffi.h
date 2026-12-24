@@ -31,7 +31,9 @@ extern "C" {
 /* Opaque compiled pattern. */
 typedef struct FerroniFFIRegex FerroniFFIRegex;
 
-/* Owned UTF-8 buffer. An empty string has data == NULL and length == 0. */
+/* Owned UTF-8 buffer. An empty string has data == NULL and length == 0.
+ * ferroni_ffi_scanner_pattern_cache_export_precompiled also returns an
+ * arbitrary byte archive through this type; release it the same way. */
 typedef struct FerroniFFIString {
     uint8_t *data;
     size_t length;
@@ -57,6 +59,9 @@ typedef struct FerroniFFIRanges {
  * cache scanners share. */
 typedef struct FerroniFFIScanner FerroniFFIScanner;
 typedef struct FerroniFFIScannerPatternCache FerroniFFIScannerPatternCache;
+
+/* Opaque indexed archive of scanner programs. */
+typedef struct FerroniFFIPrecompiledPatterns FerroniFFIPrecompiledPatterns;
 
 /* One capture group of a scanner match. Offsets are UTF-8 byte offsets for
  * the plain searches and UTF-16 code unit offsets for the utf16 ones.
@@ -86,7 +91,8 @@ enum {
     FERRONI_FFI_ERROR_INVALID_ARGUMENT = 6,
     FERRONI_FFI_ERROR_INTERNAL = 7,
     FERRONI_FFI_ERROR_OTHER = 8,
-    FERRONI_FFI_ERROR_PANIC = 9
+    FERRONI_FFI_ERROR_PANIC = 9,
+    FERRONI_FFI_ERROR_PRECOMPILED = 10
 };
 
 /* kind == 0 means no error. code is the original Oniguruma error code. */
@@ -336,6 +342,49 @@ bool ferroni_ffi_scanner_pattern_cache_is_empty(
 
 /* Drops the cache's references. Scanners already built keep theirs. */
 void ferroni_ffi_scanner_pattern_cache_clear(FerroniFFIScannerPatternCache *cache);
+
+/* === Precompiled scanner programs ===
+ *
+ * A pattern cache can export its compiled scanner programs as one indexed,
+ * versioned archive. Another process opens the archive and attaches it to its
+ * own cache: patterns found there are decoded lazily instead of compiled, and
+ * absent, incompatible or corrupt entries fall back to the compiler.
+ * Keep the original patterns and compatible compile settings.
+ */
+
+/* Opens an archive. Returns NULL on failure and fills error. Only the header
+ * and index are checked; individual programs are validated when decoded. */
+FerroniFFIPrecompiledPatterns *ferroni_ffi_precompiled_patterns_from_bytes(
+    const uint8_t *data,
+    size_t length,
+    FerroniFFIError *error);
+
+void ferroni_ffi_precompiled_patterns_free(FerroniFFIPrecompiledPatterns *patterns);
+
+/* Number of indexed programs, including ones not decoded yet. */
+size_t ferroni_ffi_precompiled_patterns_len(const FerroniFFIPrecompiledPatterns *patterns);
+
+bool ferroni_ffi_precompiled_patterns_is_empty(
+    const FerroniFFIPrecompiledPatterns *patterns);
+
+/* Attaches an archive to consult on cache misses and returns true.
+ * The archive is shared, not consumed: the caller keeps ownership of
+ * `patterns` and must still free it. Returns false for a NULL handle. */
+bool ferroni_ffi_scanner_pattern_cache_add_precompiled(
+    FerroniFFIScannerPatternCache *cache,
+    const FerroniFFIPrecompiledPatterns *patterns);
+
+/* Removes attached archives. Decoded programs and existing scanners stay. */
+void ferroni_ffi_scanner_pattern_cache_clear_precompiled(
+    FerroniFFIScannerPatternCache *cache);
+
+/* Exports the cache's decoded programs in deterministic order. Returns 0 on
+ * success and -1 on error. On success out_bytes holds the archive and must be
+ * freed with ferroni_ffi_string_free. */
+int32_t ferroni_ffi_scanner_pattern_cache_export_precompiled(
+    const FerroniFFIScannerPatternCache *cache,
+    FerroniFFIString *out_bytes,
+    FerroniFFIError *error);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -22,6 +22,9 @@ public struct RegexError: Swift.Error, Sendable, Hashable, CustomStringConvertib
         /// The Rust engine panicked; this is a bug in the wrapper or
         /// ferroni and the search did not complete.
         case panic = 9
+        /// A precompiled archive was unsupported, malformed, over a resource
+        /// limit, or not portable.
+        case precompiled = 10
     }
 
     /// The category of the error.

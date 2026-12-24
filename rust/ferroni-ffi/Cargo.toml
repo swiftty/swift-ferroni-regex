@@ -13,8 +13,9 @@ crate-type = ["staticlib"]
 [dependencies]
 # Enable ferroni's multi-pattern DFA pre-filter. ScannerConfig.prefilter
 # selects it at runtime and ScannerConfig.prefilter_warmup controls when it
-# is built.
-ferroni = { version = "2.9", default-features = false, features = ["dfa-prefilter"] }
+# is built. The precompiled feature exports scanner programs so another
+# process can reuse them (Scanner.PatternCache in the Swift API).
+ferroni = { version = "2.9", default-features = false, features = ["dfa-prefilter", "precompiled"] }
 
 [profile.release]
 lto = true
